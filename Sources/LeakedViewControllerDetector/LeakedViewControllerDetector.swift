@@ -474,7 +474,7 @@ private extension UIViewController {
         if skipIgnoreCheck || !lvcdShouldIgnore() {
             NotificationCenter.lvcd.addObserver(
                 self,
-                selector: #selector(lvcdCheckForMemoryLeak),
+                selector: #selector(lvcdCheckForMemoryLeakNotification(_:)),
                 name: UIViewController.lvcdCheckForMemoryLeakNotification,
                 object: nil
             )
@@ -561,7 +561,11 @@ private extension UIViewController {
         parent?.lvcdRootParentViewController ?? self
     }
 
-    @objc private func lvcdCheckForMemoryLeak(restarted: Bool = false) {
+    @objc private func lvcdCheckForMemoryLeakNotification(_ notification: Notification) {
+        lvcdCheckForMemoryLeak(restarted: false)
+    }
+
+    private func lvcdCheckForMemoryLeak(restarted: Bool = false) {
         
         let rootParentVC = lvcdRootParentViewController
         
