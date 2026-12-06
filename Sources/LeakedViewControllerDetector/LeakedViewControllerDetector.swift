@@ -253,6 +253,30 @@ private extension UIView {
             return true
         }
 
+        defer {
+            // restore values just in case
+            alpha = wasAlpha
+            isHidden = wasHidden
+            iterateSubviews { subview, level in
+                
+                var isToolbar = false
+                #if os(iOS)
+                isToolbar = subview is UIToolbar
+                #endif
+                
+                if !(
+                    subview is UINavigationBar ||
+                    subview is UICollectionViewCell ||
+                    subview is UITabBar ||
+                    isToolbar ||
+                    level > 2) {
+                    subview.translatesAutoresizingMaskIntoConstraints = wasTARMICS[ObjectIdentifier(subview)] ?? subview
+                        .translatesAutoresizingMaskIntoConstraints
+                }
+                return true
+            }
+        }
+
         let container = UIView(frame: .init(origin: .zero, size: frame.size))
         container.addSubview(self)
         objc_setAssociatedObject(
@@ -335,28 +359,6 @@ private extension UIView {
             )
             image = UIGraphicsGetImageFromCurrentImageContext()
             UIGraphicsEndImageContext()
-        }
-
-        // restore values just in case
-        alpha = wasAlpha
-        isHidden = wasHidden
-        iterateSubviews { subview, level in
-            
-            var isToolbar = false
-            #if os(iOS)
-            isToolbar = subview is UIToolbar
-            #endif
-            
-            if !(
-                subview is UINavigationBar ||
-                subview is UICollectionViewCell ||
-                subview is UITabBar ||
-                isToolbar ||
-                level > 2) {
-                subview.translatesAutoresizingMaskIntoConstraints = wasTARMICS[ObjectIdentifier(subview)] ?? subview
-                    .translatesAutoresizingMaskIntoConstraints
-            }
-            return true
         }
 
         return image
