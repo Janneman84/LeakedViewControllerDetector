@@ -21,6 +21,7 @@ public class LeakedViewControllerDetector: NSObject {
     fileprivate static var warningWindow: UIWindow?
     fileprivate static var lastBackgroundedDate = Date(timeIntervalSince1970: 0)
     fileprivate static var recheckAfterActive = false
+    private static var didRegisterApplicationObservers = false
 
     /**
      Triggers the callback whenever a leaked ViewController or View is detected.
@@ -36,6 +37,8 @@ public class LeakedViewControllerDetector: NSObject {
         delay = detectionDelay
         self.callback = callback
 
+        guard !didRegisterApplicationObservers else { return }
+        didRegisterApplicationObservers = true
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(toBackground),

@@ -63,18 +63,29 @@ class BasicTests: XCTestCase {
         XCTAssertEqual(parentView.subviews.count, 0, "Parent should have no subviews after removal")
     }
 
-    func testDetectorConfiguration() {
-        // Test that we can configure the detector with different delays
-        LeakedViewControllerDetector.onDetect(detectionDelay: 0.5) { _, _, _ in
-            .dontShowAlert
+    func testDetectorConfiguration() async {
+        let replaced = XCTestExpectation(description: "The callback from the first onDetect call should not run")
+        replaced.isInverted = true
+        let current = XCTestExpectation(description: "The latest onDetect callback should run once")
+        current.expectedFulfillmentCount = 1
+        current.assertForOverFulfill = true
+
+        LeakedViewControllerDetector.onDetect(detectionDelay: 0.1) { _, _, _ in
+            replaced.fulfill()
+            return .dontShowAlert
+        }
+        LeakedViewControllerDetector.onDetect(detectionDelay: 0.1) { _, _, _ in
+            current.fulfill()
+            return .dontShowAlert
         }
 
-        LeakedViewControllerDetector.onDetect(detectionDelay: 1.0) { _, _, _ in
-            .showAlert
-        }
+        let parentView = UIView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        let childView = UIView(frame: CGRect(x: 0, y: 0, width: 50, height: 50))
+        parentView.addSubview(childView)
+        childView.removeFromSuperviewDetectLeaks()
 
-        // Configuration should not crash
-        XCTAssertTrue(true, "Detector configuration should work without crashing")
+        await fulfillment(of: [replaced, current], timeout: 0.5)
+        withExtendedLifetime(childView) {}
     }
 
     func testCallbackMechanism() async {
