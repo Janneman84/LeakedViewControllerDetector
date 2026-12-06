@@ -1,10 +1,8 @@
 # LeakedViewControllerDetector Test Suite
 
-This directory contains a comprehensive test suite for the LeakedViewControllerDetector library using Swift Testing framework.
+XCTest suite for the LeakedViewControllerDetector library. The package is iOS-only, so run the tests from Xcode with an iOS simulator selected (`Cmd+U`), or with `xcodebuild test` against a simulator destination.
 
-## Overview
-
-The test suite includes over 50 test cases covering all aspects of memory leak detection for view controllers and views in iOS applications. Tests are designed to verify functionality, edge cases, performance, and Swift 6 concurrency safety.
+Some tests assert leak detection: a removed view that is still retained, an ignored Swift class name, and a repeated `onDetect` call. The other tests exercise UIKit setup used by the detector and do not assert that a leak was reported.
 
 ## Test Structure
 
@@ -65,22 +63,7 @@ The test suite includes over 50 test cases covering all aspects of memory leak d
 
 ### Command Line
 
-```bash
-# Run all tests
-swift test --destination 'platform=iOS Simulator,name=iPhone 15'
-
-# Run specific test suite
-swift test --filter "LeakedViewControllerDetector Tests"
-swift test --filter "View Leak Detection Tests"
-swift test --filter "View Controller Leak Detection Tests"
-swift test --filter "Edge Cases and Performance Tests"
-
-# Run with verbose output
-swift test --verbose
-
-# Run specific test
-swift test --filter "testViewControllerLifecycle"
-```
+`swift test` cannot run this package: it is an iOS library. From Xcode, select an iOS simulator and press `Cmd+U`.
 
 ### Xcode
 
@@ -111,24 +94,16 @@ swift test --filter "testViewControllerLifecycle"
 
 ### Async Testing
 ```swift
-@Test("Test description")
-func testAsyncScenario() async throws {
-    // Setup
-    var detectionTriggered = false
-    
-    LeakedViewControllerDetector.onDetect(detectionDelay: 0.1) { vc, view, message in
-        detectionTriggered = true
+func testAsyncScenario() async {
+    let expectation = XCTestExpectation(description: "Leak detected")
+    LeakedViewControllerDetector.onDetect(detectionDelay: 0.1) { _, _, _ in
+        expectation.fulfill()
         return .dontShowAlert
     }
-    
-    // Action
-    // ... create and leak objects
-    
-    // Wait for detection
-    try await Task.sleep(for: .milliseconds(200))
-    
-    // Verify
-    #expect(detectionTriggered == true, "Should detect leak")
+
+    // ... create and retain a leaked view or view controller
+
+    await fulfillment(of: [expectation], timeout: 0.5)
 }
 ```
 
@@ -205,23 +180,16 @@ When adding new tests:
 
 ### Test Template
 ```swift
-@Test("Test description explaining what is being verified")
-func testSpecificScenario() async throws {
-    // Arrange
-    var detectionTriggered = false
-    LeakedViewControllerDetector.onDetect(detectionDelay: 0.1) { vc, view, message in
-        detectionTriggered = true
+func testSpecificScenario() async {
+    let expectation = XCTestExpectation(description: "What is being verified")
+    LeakedViewControllerDetector.onDetect(detectionDelay: 0.1) { _, _, _ in
+        expectation.fulfill()
         return .dontShowAlert
     }
-    
-    // Act
-    // ... perform actions that should/shouldn't trigger detection
-    
-    // Wait
-    try await Task.sleep(for: .milliseconds(200))
-    
-    // Assert
-    #expect(detectionTriggered == expectedResult, "Explanation of expected behavior")
+
+    // ... perform the action under test
+
+    await fulfillment(of: [expectation], timeout: 0.5)
 }
 ```
 
@@ -233,7 +201,4 @@ Tests are designed to run reliably in CI environments:
 - Proper cleanup
 - Clear failure messages
 
-For CI setup, use:
-```bash
-swift test --destination 'platform=iOS Simulator,name=iPhone 15' --parallel
-``` 
+For CI, run the `LeakedViewControllerDetector` scheme tests with `xcodebuild test` and an iOS simulator destination. 
