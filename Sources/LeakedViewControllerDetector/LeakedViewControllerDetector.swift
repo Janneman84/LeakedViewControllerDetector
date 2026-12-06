@@ -20,6 +20,7 @@ public class LeakedViewControllerDetector: NSObject {
     fileprivate static var delay: Double = 1.0
     fileprivate static var warningWindow: UIWindow?
     fileprivate static var lastBackgroundedDate = Date(timeIntervalSince1970: 0)
+    fileprivate static var recheckAfterActive = false
 
     /**
      Triggers the callback whenever a leaked ViewController or View is detected.
@@ -39,6 +40,12 @@ public class LeakedViewControllerDetector: NSObject {
             self,
             selector: #selector(toBackground),
             name: UIApplication.didEnterBackgroundNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(toForeground),
+            name: UIApplication.didBecomeActiveNotification,
             object: nil
         )
     }
@@ -85,6 +92,12 @@ public class LeakedViewControllerDetector: NSObject {
 
     @objc private static func toBackground() {
         lastBackgroundedDate = Date()
+    }
+
+    @objc private static func toForeground() {
+        guard recheckAfterActive else { return }
+        recheckAfterActive = false
+        UIViewController.lvcdScheduleLeakScan()
     }
 }
 
@@ -596,6 +609,12 @@ private extension UIViewController {
 
             // if backgrounded now or during the delay ignore for now
             if UIApplication.shared.applicationState != .active || LeakedViewControllerDetector.lastBackgroundedDate > startTime {
+                if UIApplication.shared.applicationState == .active {
+                    // Already active again, so the foreground notification may have passed while this check was still pending.
+                    lvcdCheckForMemoryLeak()
+                } else {
+                    LeakedViewControllerDetector.recheckAfterActive = true
+                }
                 return
             }
 
