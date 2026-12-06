@@ -746,14 +746,8 @@ private extension UIViewController {
             ? UIColor.systemTeal.withAlphaComponent(0.30)
             : UIColor.systemPink.withAlphaComponent(0.25)
         alert.view.tag = objectIdentifier
-        alert.addAction(UIAlertAction(title: "OK", style: UIAlertAction.Style.cancel) {[weak alert] _ in
-            if LeakedViewControllerDetector.warningWindow?.rootViewController?.presentedViewController == nil {
-                LeakedViewControllerDetector.warningWindow = nil
-            }
-            if alert?.title?.contains("CONTROLLER DEINITED") ?? false {
-                // Check again to make sure there are no leaked children.
-                NotificationCenter.lvcd.post(name: Self.lvcdCheckForMemoryLeakNotification, object: nil)
-            }
+        alert.addAction(UIAlertAction(title: "OK", style: UIAlertAction.Style.cancel) { [weak alert] _ in
+            alert?.lvcdFinishDismissal()
         })
         alert.preferredAction = alert.actions.first!
 
@@ -766,8 +760,11 @@ private extension UIViewController {
             
             let imgAction = UIAlertAction(title: "", style: .default, handler: nil)
             imgAction.isEnabled = false
-            imgAction.setValue(screenshot.withRenderingMode(.alwaysOriginal), forKey: "image")
-            alert.addAction(imgAction)
+            let setImage = NSSelectorFromString("setImage:")
+            if imgAction.responds(to: setImage) {
+                imgAction.setValue(screenshot.withRenderingMode(.alwaysOriginal), forKey: "image")
+                alert.addAction(imgAction)
+            }
         }
         lvcdShowWarningAlert(alert)
     }
@@ -886,13 +883,12 @@ private extension UIViewController {
                         view.alpha = 0
                         backgroundFound = true
                     }
-                    if let imageView = view as? UIImageView {
+                    if let imageView = view as? UIImageView, let superview = view.superview {
                         imageView.layer.shadowColor = UIColor.black.cgColor
                         imageView.layer.shadowOpacity = 0.15
                         imageView.layer.shadowOffset = .init(width: 0, height: 0.5)
                         imageView.layer.shadowRadius = 2
-                        view.frame = .init(x: (view.superview!.frame.width - view.frame.width) * 0.5, y: 6, width: view.frame.width, height: view.frame.height)
-                        
+                        view.frame = .init(x: (superview.frame.width - view.frame.width) * 0.5, y: 6, width: view.frame.width, height: view.frame.height)
                     }
                     return true
                 }
@@ -917,24 +913,21 @@ private extension UIViewController {
             }
         }
         
-        @objc func alertBackgroundTapped() {
-            guard !isBeingDismissed else { return }
-            for action in actions {
-                if action.isEnabled {
-                    presentingViewController?.dismiss(animated: true) {
-                        self.triggerAction(action)
-                    }
-                }
-                break
+        func lvcdFinishDismissal() {
+            if LeakedViewControllerDetector.warningWindow?.rootViewController?.presentedViewController == nil {
+                LeakedViewControllerDetector.warningWindow = nil
+            }
+            if title?.contains("CONTROLLER DEINITED") ?? false {
+                // Check again to make sure there are no leaked children.
+                NotificationCenter.lvcd.post(name: UIViewController.lvcdCheckForMemoryLeakNotification, object: nil)
             }
         }
-        
-        typealias alertActionHandler = @convention(block) (UIAlertAction) -> Void
-        
-        func triggerAction(_ action: UIAlertAction) {
-            guard let block = action.value(forKey: "handler") else { return }
-            let handler = unsafeBitCast(block as AnyObject, to: alertActionHandler.self)
-            handler(action)
+
+        @objc func alertBackgroundTapped() {
+            guard !isBeingDismissed, actions.first?.isEnabled == true else { return }
+            presentingViewController?.dismiss(animated: true) {
+                self.lvcdFinishDismissal()
+            }
         }
 
         var preferredWindowColor: UIColor = .clear { didSet {
