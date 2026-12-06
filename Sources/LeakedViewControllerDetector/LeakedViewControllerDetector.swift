@@ -376,8 +376,21 @@ private extension UIView {
 }
 
 private extension UIViewController {
-    static let lvcdCheckForMemoryLeakNotification = Notification.Name("lvcdCheckForMemoryLeak")
+    static let lvcdTrackedViewControllers = NSHashTable<UIViewController>.weakObjects()
+    static var lvcdLeakScanScheduled = false
     static let lvcdCheckForSplitViewVCMemoryLeakNotification = Notification.Name("lvcdCheckForSplitViewVCMemoryLeak")
+
+    /// One pass per turn over tracked controllers that are already off-window. Controllers still in a window are not the missed-leak case.
+    static func lvcdScheduleLeakScan() {
+        guard !lvcdLeakScanScheduled else { return }
+        lvcdLeakScanScheduled = true
+        DispatchQueue.main.async {
+            lvcdLeakScanScheduled = false
+            for controller in lvcdTrackedViewControllers.allObjects where controller.view?.window == nil {
+                controller.lvcdCheckForMemoryLeak()
+            }
+        }
+    }
 
     static func lvcdSwizzleLifecycleMethods() {
         lvcdActuallySwizzleLifecycleMethods // this makes sure it can only swizzle once
@@ -466,18 +479,10 @@ private extension UIViewController {
     }
 
     func addCheckForMemoryLeakObserver(skipIgnoreCheck: Bool = false) {
-        NotificationCenter.lvcd.removeObserver(
-            self,
-            name: UIViewController.lvcdCheckForMemoryLeakNotification,
-            object: nil
-        )
         if skipIgnoreCheck || !lvcdShouldIgnore() {
-            NotificationCenter.lvcd.addObserver(
-                self,
-                selector: #selector(lvcdCheckForMemoryLeakNotification(_:)),
-                name: UIViewController.lvcdCheckForMemoryLeakNotification,
-                object: nil
-            )
+            Self.lvcdTrackedViewControllers.add(self)
+        } else {
+            Self.lvcdTrackedViewControllers.remove(self)
         }
     }
 
@@ -528,20 +533,20 @@ private extension UIViewController {
             (self as? UIPageViewController)?.viewControllers?.isEmpty ?? true,
             !lvcdShouldIgnore()
         {
-            NotificationCenter.lvcd.post(name: Self.lvcdCheckForMemoryLeakNotification, object: nil)
+            Self.lvcdScheduleLeakScan()
         }
     }
 
     @objc private func lvcdRemoveFromParent() {
         lvcdRemoveFromParent() // run original implementation
         if !lvcdShouldIgnore(), view?.window != nil {
-            NotificationCenter.lvcd.post(name: Self.lvcdCheckForMemoryLeakNotification, object: nil)
+            Self.lvcdScheduleLeakScan()
         }
     }
 
     @objc private func lvcdShowDetailViewController(_ vc: UIViewController, sender: Any?) {
         NotificationCenter.lvcd.post(name: Self.lvcdCheckForSplitViewVCMemoryLeakNotification, object: self)
-        NotificationCenter.lvcd.post(name: Self.lvcdCheckForMemoryLeakNotification, object: nil)
+        Self.lvcdScheduleLeakScan()
 
         if objc_getAssociatedObject(vc, &LVCDSplitViewAssociatedObject.key) == nil {
             let mldAssociatedObject = LVCDSplitViewAssociatedObject()
@@ -559,10 +564,6 @@ private extension UIViewController {
 
     var lvcdRootParentViewController: UIViewController {
         parent?.lvcdRootParentViewController ?? self
-    }
-
-    @objc private func lvcdCheckForMemoryLeakNotification(_ notification: Notification) {
-        lvcdCheckForMemoryLeak(restarted: false)
     }
 
     private func lvcdCheckForMemoryLeak(restarted: Bool = false) {
@@ -669,11 +670,7 @@ private extension UIViewController {
                 }
                 if action != .falsePositive {
                     // once warned don't warn again
-                    NotificationCenter.lvcd.removeObserver(
-                        self,
-                        name: Self.lvcdCheckForMemoryLeakNotification,
-                        object: nil
-                    )
+                    Self.lvcdTrackedViewControllers.remove(self)
                     
                     deallocator.memoryLeakDetectionDate = Date().timeIntervalSince1970 - delay
                     deallocator.errorMessage = errorMessage
@@ -722,7 +719,7 @@ private extension UIViewController {
         
 //        if objectType.contains("CONTROLLER") {
 //            // Check again to make sure there are no leaked children.
-//            NotificationCenter.lvcd.post(name: Self.lvcdCheckForMemoryLeakNotification, object: nil)
+//            Self.lvcdScheduleLeakScan()
 //        }
     }
 
@@ -919,7 +916,7 @@ private extension UIViewController {
             }
             if title?.contains("CONTROLLER DEINITED") ?? false {
                 // Check again to make sure there are no leaked children.
-                NotificationCenter.lvcd.post(name: UIViewController.lvcdCheckForMemoryLeakNotification, object: nil)
+                UIViewController.lvcdScheduleLeakScan()
             }
         }
 
@@ -1016,7 +1013,7 @@ private class LVCDDeallocator {
     var objectIdentifier = 0
     var objectType = ""
     var screenshot: UIImage?
-    var pending = false // in some cases lvcdCheckForMemoryLeakNotification may be called multiple times at once, this prevents double checking
+    var pending = false // lvcdScheduleLeakScan can reach the same controller more than once; this prevents a second delay from starting
 
     // used by ViewController
     var strongView: UIView?
