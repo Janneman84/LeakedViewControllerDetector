@@ -481,7 +481,27 @@ private extension UIViewController {
         let originalSvMethod = class_getInstanceMethod(UIViewController.self, #selector(setter: view))
         let swizzledSvMethod = class_getInstanceMethod(UIViewController.self, #selector(lvcdSetView(_:)))
         method_exchangeImplementations(originalSvMethod!, swizzledSvMethod!)
+
+        lvcdSwizzleViewDealloc()
     }()
+
+    /// Invalidates the layer observer before UIView releases its layer. The view reference stays inside `lvcdPrepareViewForDealloc` so ARC releases it before the original dealloc runs.
+    private static func lvcdPrepareViewForDealloc(_ rawView: UnsafeRawPointer) {
+        let view = Unmanaged<UIView>.fromOpaque(rawView).takeUnretainedValue()
+        (objc_getAssociatedObject(view, &LVCDDeallocator.key) as? LVCDDeallocator)?.invalidateSubviewObserver()
+    }
+
+    private static func lvcdSwizzleViewDealloc() {
+        let selector = NSSelectorFromString("dealloc")
+        guard let method = class_getInstanceMethod(UIView.self, selector) else { return }
+        typealias DeallocIMP = @convention(c) (UnsafeRawPointer, Selector) -> Void
+        let original = unsafeBitCast(method_getImplementation(method), to: DeallocIMP.self)
+        let block: @convention(block) (UnsafeRawPointer) -> Void = { rawView in
+            lvcdPrepareViewForDealloc(rawView)
+            original(rawView, selector)
+        }
+        method_setImplementation(method, imp_implementationWithBlock(block as AnyObject))
+    }
 
     func lvcdShouldIgnore() -> Bool {
         self is LVCDViewController
@@ -1069,7 +1089,7 @@ private class LVCDDeallocator {
 
     // used by View
     var subviews: [UIView]?
-    var subviewObserver: NSKeyValueObservation?
+    nonisolated(unsafe) var subviewObserver: NSKeyValueObservation?
     weak var weakView: UIView? { didSet {
         subviewObserver?.invalidate()
         subviewObserver = weakView?.layer.observe(\.sublayers, options: [.old, .new]) { [weak self] _, _ in
@@ -1082,6 +1102,11 @@ private class LVCDDeallocator {
         // using observer allows to keep track of subviews during leak without themselves leaking
         // if leaked view clears it can then check its current subviews for leaks
     }}
+
+    nonisolated func invalidateSubviewObserver() {
+        subviewObserver?.invalidate()
+        subviewObserver = nil
+    }
 
     init(_ view: UIView? = nil) {
         strongView = view
@@ -1118,7 +1143,7 @@ private class LVCDDeallocator {
             }
         }
 
-        subviewObserver?.invalidate()
+        invalidateSubviewObserver()
     }
 }
 
