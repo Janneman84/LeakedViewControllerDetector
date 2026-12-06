@@ -856,6 +856,8 @@ private extension UIViewController {
             // failsafe in case somehow window doesn't go away you can at least see it
             DispatchQueue.main.async {
                 LeakedViewControllerDetector.warningWindow?.alpha = 1.0
+                // A dismiss has no present-completion to drain the queue. By this turn isBeingDismissed is false.
+                Self.lvcdShowWarningAlert(Self.lvcdAlertQueue.popLast())
             }
         }
 
