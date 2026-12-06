@@ -210,17 +210,8 @@ private extension UIView {
             checkerBoard.layer.addSublayer(shapeLayer)
         }
 
-        let checkerBoardImage: UIImage
-        if #available(iOS 10.0, *) {
-            let renderer = UIGraphicsImageRenderer(size: checkerBoard.bounds.size)
-            checkerBoardImage = renderer.image { _ in
-                checkerBoard.drawHierarchy(in: checkerBoard.bounds, afterScreenUpdates: true)
-            }
-        } else {
-            UIGraphicsBeginImageContextWithOptions(checkerBoard.bounds.size, false, 0)
+        let checkerBoardImage = UIGraphicsImageRenderer(size: checkerBoard.bounds.size).image { _ in
             checkerBoard.drawHierarchy(in: checkerBoard.bounds, afterScreenUpdates: true)
-            checkerBoardImage = UIGraphicsGetImageFromCurrentImageContext() ?? UIImage()
-            UIGraphicsEndImageContext()
         }
 
         let wasAlpha = alpha
@@ -342,26 +333,12 @@ private extension UIView {
                 height: maxWidth * (container2.frame.height / container2.frame.width)
             )
 
-        let image: UIImage?
-        if #available(iOS 10.0, *) {
-            let imageRenderer = UIGraphicsImageRenderer(size: imageSize)
-            image = imageRenderer.image { _ in
-                container2.drawHierarchy(
-                    in: CGRect(x: 0, y: 0, width: imageSize.width, height: imageSize.height),
-                    afterScreenUpdates: true
-                )
-            }
-        } else {
-            UIGraphicsBeginImageContextWithOptions(imageSize, false, 0)
+        return UIGraphicsImageRenderer(size: imageSize).image { _ in
             container2.drawHierarchy(
                 in: CGRect(x: 0, y: 0, width: imageSize.width, height: imageSize.height),
                 afterScreenUpdates: true
             )
-            image = UIGraphicsGetImageFromCurrentImageContext()
-            UIGraphicsEndImageContext()
         }
-
-        return image
     }
 
     func iterateTopSubviews(onViewFound: (UIView) -> Void) {
