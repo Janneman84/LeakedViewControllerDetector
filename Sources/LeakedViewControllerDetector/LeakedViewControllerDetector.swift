@@ -822,8 +822,20 @@ private extension UIViewController {
 
             if let warningWindow = LeakedViewControllerDetector.warningWindow {
                 warningWindow.rootViewController = LVCDViewController()
+                #if os(tvOS)
+                // The alert window must be key or the remote cannot focus the OK button.
                 warningWindow.windowLevel = .alert
                 warningWindow.makeKeyAndVisible()
+                #else
+                let otherWindows = warningWindow.windowScene?.windows.filter { $0 !== warningWindow } ?? []
+                let previousKeyWindow = otherWindows.first { $0.isKeyWindow }
+                let topLevel = otherWindows.map(\.windowLevel).max()?.rawValue ?? UIWindow.Level.alert.rawValue
+                warningWindow.windowLevel = UIWindow.Level(rawValue: max(topLevel, UIWindow.Level.alert.rawValue) + 1)
+                warningWindow.isHidden = false
+                if warningWindow.isKeyWindow {
+                    previousKeyWindow?.makeKey()
+                }
+                #endif
                 warningWindow.backgroundColor = .clear
                 UIView.animate(withDuration: 0.25) {
                     warningWindow.backgroundColor = UIColor.systemPink.withAlphaComponent(0.25)
