@@ -409,6 +409,19 @@ private extension UIViewController {
         lvcdActuallySwizzleLifecycleMethods // this makes sure it can only swizzle once
     }
 
+    /// True when `cls` implements `selector` itself. Inherited methods are ignored.
+    private static func lvcdImplements(_ cls: AnyClass, _ selector: Selector) -> Bool {
+        var count: UInt32 = 0
+        guard let methods = class_copyMethodList(cls, &count) else { return false }
+        defer { free(methods) }
+        for index in 0..<Int(count) {
+            if method_getName(methods[index]) == selector {
+                return true
+            }
+        }
+        return false
+    }
+
     private static let lvcdActuallySwizzleLifecycleMethods: Void = {
         let originalVdlMethod = class_getInstanceMethod(UIViewController.self, #selector(viewDidLoad))
         let swizzledVdlMethod = class_getInstanceMethod(UIViewController.self, #selector(lvcdViewDidLoad))
@@ -438,15 +451,29 @@ private extension UIViewController {
         let swizzledRfpMethod = class_getInstanceMethod(UIViewController.self, #selector(lvcdRemoveFromParent))
         method_exchangeImplementations(originalRfpMethod!, swizzledRfpMethod!)
 
-        let originalSdvcMethod = class_getInstanceMethod(
-            UISplitViewController.self,
-            #selector(showDetailViewController(_:sender:))
-        )
-        let swizzledSdvcMethod = class_getInstanceMethod(
-            UIViewController.self,
-            #selector(lvcdShowDetailViewController(_:sender:))
-        )
-        method_exchangeImplementations(originalSdvcMethod!, swizzledSdvcMethod!)
+        let showDetail = #selector(UIViewController.showDetailViewController(_:sender:))
+        let swizzledShowDetail = #selector(UIViewController.lvcdShowDetailViewController(_:sender:))
+        if let source = class_getInstanceMethod(UIViewController.self, swizzledShowDetail) {
+            let target: AnyClass = lvcdImplements(UISplitViewController.self, showDetail)
+                ? UISplitViewController.self
+                : UIViewController.self
+            if let original = class_getInstanceMethod(target, showDetail) {
+                if target == UISplitViewController.self {
+                    // Keep both methods on UISplitViewController. Exchanging with the UIViewController method would swap the two classes' implementations.
+                    if class_addMethod(
+                        target,
+                        swizzledShowDetail,
+                        method_getImplementation(source),
+                        method_getTypeEncoding(source)
+                    ),
+                       let added = class_getInstanceMethod(target, swizzledShowDetail) {
+                        method_exchangeImplementations(original, added)
+                    }
+                } else {
+                    method_exchangeImplementations(original, source)
+                }
+            }
+        }
 
         let originalSvMethod = class_getInstanceMethod(UIViewController.self, #selector(setter: view))
         let swizzledSvMethod = class_getInstanceMethod(UIViewController.self, #selector(lvcdSetView(_:)))
