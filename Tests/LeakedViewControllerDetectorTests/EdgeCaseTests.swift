@@ -16,45 +16,63 @@ class EdgeCaseTests: XCTestCase {
     // MARK: - Ignored Classes Tests
 
     func testIgnoredViewControllerClassesNotDetected() async {
-        let expectation = XCTestExpectation(description: "Detection should not be triggered for ignored classes")
+        let ignoredName = "MockIgnoredViewController"
+        LeakedViewControllerDetector.ignoredViewControllerClassNames.append(ignoredName)
+        defer {
+            LeakedViewControllerDetector.ignoredViewControllerClassNames.removeAll { $0 == ignoredName }
+        }
+
+        let expectation = XCTestExpectation(description: "A short Swift class name should be ignored")
         expectation.isInverted = true
 
-        LeakedViewControllerDetector.ignoredViewControllerClassNames.append("LeakedViewControllerDetectorTests.MockIgnoredViewController")
-        LeakedViewControllerDetector.onDetect(detectionDelay: 0.1) { vc, view, _ in
-            if let vc {
+        LeakedViewControllerDetector.onDetect(detectionDelay: 0.1) { viewController, _, _ in
+            if viewController is MockIgnoredViewController {
                 expectation.fulfill()
             }
             return .dontShowAlert
         }
 
-        // Test with a mock ignored view controller
         let ignoredVC = MockIgnoredViewController()
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
-
         window.rootViewController = ignoredVC
         window.makeKeyAndVisible()
         window.rootViewController = nil
 
-        // Wait for detection
-        await fulfillment(of: [expectation], timeout: 0.2*10)
+        await fulfillment(of: [expectation], timeout: 0.4)
+        withExtendedLifetime(ignoredVC) {}
     }
 
-    func testIgnoredViewClassesNotDetected() {
-        // Test that ignored view classes functionality works without requiring leak detection
-        let ignoredView = MockIgnoredView()
+    func testIgnoredViewClassesNotDetected() async {
+        let ignoredName = "MockIgnoredView"
+        LeakedViewControllerDetector.ignoredViewClassNames.append(ignoredName)
+        defer {
+            LeakedViewControllerDetector.ignoredViewClassNames.removeAll { $0 == ignoredName }
+        }
+
+        let ignoredExpectation = XCTestExpectation(description: "An ignored view should not be reported")
+        ignoredExpectation.isInverted = true
+        let detectedExpectation = XCTestExpectation(description: "A view that is not ignored should still be reported")
+
+        LeakedViewControllerDetector.onDetect(detectionDelay: 0.1) { _, view, _ in
+            if view is MockIgnoredView {
+                ignoredExpectation.fulfill()
+            } else if view != nil {
+                detectedExpectation.fulfill()
+            }
+            return .dontShowAlert
+        }
+
         let parentView = UIView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
-
+        let ignoredView = MockIgnoredView(frame: CGRect(x: 0, y: 0, width: 40, height: 40))
+        let reportedView = UIView(frame: CGRect(x: 0, y: 0, width: 40, height: 40))
         parentView.addSubview(ignoredView)
+        parentView.addSubview(reportedView)
+        ignoredView.removeFromSuperviewDetectLeaks()
+        reportedView.removeFromSuperviewDetectLeaks()
 
-        // Test basic functionality
-        XCTAssertNotNil(ignoredView.superview, "Ignored view should be added to parent")
-        XCTAssertEqual(ignoredView.backgroundColor, .gray, "Ignored view should have correct background color")
-
-        // Remove the view
-        ignoredView.removeFromSuperview()
-
-        // Verify removal
-        XCTAssertNil(ignoredView.superview, "Ignored view should be removed from parent")
+        await fulfillment(of: [detectedExpectation, ignoredExpectation], timeout: 0.5)
+        withExtendedLifetime(ignoredView) {}
+        withExtendedLifetime(reportedView) {}
     }
 
     // MARK: - Rapid Creation/Destruction Tests

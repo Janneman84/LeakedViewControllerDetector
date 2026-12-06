@@ -129,7 +129,7 @@ private extension UIView {
                     UIApplication.shared.applicationState == .active,
                     // theoretically not needed when also checking lastBackgroundedDate, but just in case
                     LeakedViewControllerDetector.lastBackgroundedDate < startTime,
-                    !LeakedViewControllerDetector.ignoredViewClassNames.contains(type(of: leakedView).description())
+                    !LeakedViewControllerDetector.ignoredViewClassNames.lvcdContainsClassName(type(of: leakedView).description())
                 {
                     let errorTitle = "VIEW STILL IN MEMORY"
                     var errorMessage = leakedView.debugDescription.lvcdRemoveBundleAndModuleName()
@@ -432,10 +432,10 @@ private extension UIViewController {
         ||
         self is LVCDAlertController
         ||
-        LeakedViewControllerDetector.ignoredViewControllerClassNames.contains(type(of: self).description())
+        LeakedViewControllerDetector.ignoredViewControllerClassNames.lvcdContainsClassName(type(of: self).description())
         ||
         (isViewLoaded && view?.window != nil && LeakedViewControllerDetector.ignoredWindowClassNames
-            .contains(type(of: view.window!).description())
+            .lvcdContainsClassName(type(of: view.window!).description())
         )
         || objc_getAssociatedObject(self, &LVCDSplitViewAssociatedObject.key) != nil
     }
@@ -1128,6 +1128,13 @@ private extension UIApplication {
             .filter { $0.activationState == UIScene.ActivationState.foregroundActive && $0 is UIWindowScene }
         return (!activeScenes.isEmpty ? activeScenes : UIApplication.shared.connectedScenes)
             .first(where: { $0 is UIWindowScene }) as? UIWindowScene
+    }
+}
+
+private extension Array where Element == String {
+    /// Matches an ObjC class name exactly, or a Swift class name after its module prefix.
+    func lvcdContainsClassName(_ className: String) -> Bool {
+        contains { $0 == className || className.hasSuffix(".\($0)") }
     }
 }
 
