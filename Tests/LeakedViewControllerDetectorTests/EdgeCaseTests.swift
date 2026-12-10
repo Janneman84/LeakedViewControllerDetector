@@ -75,6 +75,65 @@ class EdgeCaseTests: XCTestCase {
         withExtendedLifetime(reportedView) {}
     }
 
+    func testLastTextInputLeakWaitsForAnotherResponder() async {
+        let premature = XCTestExpectation(description: "The last text field should not be reported while UIKit may still be holding it")
+        premature.isInverted = true
+        let detected = XCTestExpectation(description: "The text field should be reported after another view becomes first responder")
+        detected.assertForOverFulfill = true
+
+        LeakedViewControllerDetector.onDetect(detectionDelay: 0.1) { _, view, _ in
+            if view is UITextField {
+                premature.fulfill()
+            }
+            return .dontShowAlert
+        }
+
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 120, height: 80))
+        window.makeKeyAndVisible()
+        let field = UITextField(frame: CGRect(x: 0, y: 0, width: 80, height: 30))
+        window.addSubview(field)
+        XCTAssertTrue(field.becomeFirstResponder())
+        XCTAssertTrue(field.resignFirstResponder())
+        field.removeFromSuperviewDetectLeaks()
+
+        await fulfillment(of: [premature], timeout: 0.4)
+
+        LeakedViewControllerDetector.onDetect(detectionDelay: 0.1) { _, view, _ in
+            if view is UITextField {
+                detected.fulfill()
+            }
+            return .dontShowAlert
+        }
+
+        let other = UITextField(frame: CGRect(x: 0, y: 40, width: 80, height: 30))
+        window.addSubview(other)
+        XCTAssertTrue(other.becomeFirstResponder())
+
+        await fulfillment(of: [detected], timeout: 0.5)
+        withExtendedLifetime(field) {}
+        other.resignFirstResponder()
+    }
+
+    func testTextFieldThatNeverBecameFirstResponderIsReported() async {
+        let detected = XCTestExpectation(description: "A retained text field that was not first responder is still a leak")
+        detected.assertForOverFulfill = true
+
+        LeakedViewControllerDetector.onDetect(detectionDelay: 0.1) { _, view, _ in
+            if view is UITextField {
+                detected.fulfill()
+            }
+            return .dontShowAlert
+        }
+
+        let parent = UIView(frame: CGRect(x: 0, y: 0, width: 80, height: 30))
+        let field = UITextField(frame: CGRect(x: 0, y: 0, width: 80, height: 30))
+        parent.addSubview(field)
+        field.removeFromSuperviewDetectLeaks()
+
+        await fulfillment(of: [detected], timeout: 0.5)
+        withExtendedLifetime(field) {}
+    }
+
     // MARK: - Rapid Creation/Destruction Tests
 
     func testRapidViewControllerCreationDestruction() {

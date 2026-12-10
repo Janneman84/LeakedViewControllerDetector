@@ -22,6 +22,10 @@ public class LeakedViewControllerDetector: NSObject {
     fileprivate static var lastBackgroundedDate = Date(timeIntervalSince1970: 0)
     fileprivate static var recheckAfterActive = false
     private static var didRegisterApplicationObservers = false
+    /// The last text field or text view that successfully became first responder. UIKit can keep it alive after it resigns.
+    fileprivate static weak var lastTextInputView: UIView?
+    fileprivate static let deferredTextInputLeaks = NSHashTable<UIView>.weakObjects()
+    fileprivate static var textInputRecheckScheduled = false
 
     /**
      Triggers the callback whenever a leaked ViewController or View is detected.
@@ -102,6 +106,38 @@ public class LeakedViewControllerDetector: NSObject {
         recheckAfterActive = false
         UIViewController.lvcdScheduleLeakScan()
     }
+
+    /// Records text input focus and, once it moves on, rechecks a view whose leak warning was held back.
+    fileprivate static func noteFirstResponder(_ responder: UIResponder) {
+        let previous = lastTextInputView
+        if let view = responder as? UIView, view is UITextField || view is UITextView {
+            lastTextInputView = view
+        }
+        guard !deferredTextInputLeaks.allObjects.isEmpty, let previous else { return }
+        if previous === responder {
+            if (responder as? UIView)?.window != nil {
+                deferredTextInputLeaks.remove(previous)
+            }
+            return
+        }
+        if let view = responder as? UIView, view.isDescendant(of: previous) {
+            return
+        }
+        scheduleDeferredTextInputRecheck()
+    }
+
+    fileprivate static func scheduleDeferredTextInputRecheck() {
+        guard !textInputRecheckScheduled else { return }
+        textInputRecheckScheduled = true
+        DispatchQueue.main.async {
+            textInputRecheckScheduled = false
+            for view in deferredTextInputLeaks.allObjects {
+                if view.lvcdFinishDeferredTextInputLeak() {
+                    deferredTextInputLeaks.remove(view)
+                }
+            }
+        }
+    }
 }
 
 public extension UIView {
@@ -147,45 +183,65 @@ private extension UIView {
                     LeakedViewControllerDetector.lastBackgroundedDate < startTime,
                     !LeakedViewControllerDetector.ignoredViewClassNames.lvcdContainsClassName(type(of: leakedView).description())
                 {
-                    let errorTitle = "VIEW STILL IN MEMORY"
-                    var errorMessage = leakedView.debugDescription.lvcdRemoveBundleAndModuleName()
-                    if let bundleName = Bundle.main.infoDictionary?["CFBundleName"] {
-                        errorMessage = errorMessage.replacingOccurrences(of: "\(bundleName).", with: "")
+                    if leakedView.lvcdDeferTextInputLeakIfNeeded() {
+                        return
                     }
-                    let action = LeakedViewControllerDetector.callback?(
-                        nil,
-                        leakedView,
-                        "\(errorTitle) \(errorMessage)"
-                    )
-                    var screenshot: UIImage?
-                    if action == .showAlert || action == .showAlertWithoutScreenshot {
-                        screenshot = action == .showAlert ? leakedView.makeScreenshot() : nil
-                        UIViewController.lvcdShowWarningAlert(
-                            errorTitle: errorTitle,
-                            errorMessage: errorMessage,
-                            objectIdentifier: Int(bitPattern: ObjectIdentifier(leakedView)),
-                            screenshot: screenshot
-                        )
-                    }
-
-                    if action != .falsePositive {
-                        let deallocator = LVCDDeallocator()
-                        deallocator.memoryLeakDetectionDate = Date().timeIntervalSince1970 - delay
-                        deallocator.errorMessage = errorMessage
-                        deallocator.objectIdentifier = Int(bitPattern: ObjectIdentifier(leakedView))
-                        deallocator.objectType = "VIEW"
-                        deallocator.subviews = leakedView.subviews
-                        deallocator.weakView = leakedView
-                        deallocator.screenshot = screenshot
-                        objc_setAssociatedObject(
-                            leakedView,
-                            &LVCDDeallocator.key,
-                            deallocator,
-                            .OBJC_ASSOCIATION_RETAIN
-                        )
-                    }
+                    leakedView.lvcdReportViewStillInMemory()
                 }
             }
+        }
+    }
+
+    /// UIKit retains the last text input until another responder takes over. Hold the warning instead of reporting that retain as a leak.
+    func lvcdDeferTextInputLeakIfNeeded() -> Bool {
+        guard let last = LeakedViewControllerDetector.lastTextInputView else { return false }
+        guard self === last || last.isDescendant(of: self) || isDescendant(of: last) else { return false }
+        LeakedViewControllerDetector.deferredTextInputLeaks.add(self)
+        return true
+    }
+
+    /// Reports the view if it is still detached. Returns false when the app is inactive so the caller can try again later.
+    func lvcdFinishDeferredTextInputLeak() -> Bool {
+        if superview != nil || window != nil || firstViewController != nil {
+            return true
+        }
+        guard UIApplication.shared.applicationState == .active else { return false }
+        guard !LeakedViewControllerDetector.ignoredViewClassNames.lvcdContainsClassName(type(of: self).description()) else {
+            return true
+        }
+        guard objc_getAssociatedObject(self, &LVCDDeallocator.key) == nil else { return true }
+        lvcdReportViewStillInMemory()
+        return true
+    }
+
+    func lvcdReportViewStillInMemory() {
+        let errorTitle = "VIEW STILL IN MEMORY"
+        var errorMessage = debugDescription.lvcdRemoveBundleAndModuleName()
+        if let bundleName = Bundle.main.infoDictionary?["CFBundleName"] {
+            errorMessage = errorMessage.replacingOccurrences(of: "\(bundleName).", with: "")
+        }
+        let action = LeakedViewControllerDetector.callback?(nil, self, "\(errorTitle) \(errorMessage)")
+        var screenshot: UIImage?
+        if action == .showAlert || action == .showAlertWithoutScreenshot {
+            screenshot = action == .showAlert ? makeScreenshot() : nil
+            UIViewController.lvcdShowWarningAlert(
+                errorTitle: errorTitle,
+                errorMessage: errorMessage,
+                objectIdentifier: Int(bitPattern: ObjectIdentifier(self)),
+                screenshot: screenshot
+            )
+        }
+
+        if action != .falsePositive {
+            let deallocator = LVCDDeallocator()
+            deallocator.memoryLeakDetectionDate = Date().timeIntervalSince1970 - LeakedViewControllerDetector.delay
+            deallocator.errorMessage = errorMessage
+            deallocator.objectIdentifier = Int(bitPattern: ObjectIdentifier(self))
+            deallocator.objectType = "VIEW"
+            deallocator.subviews = subviews
+            deallocator.weakView = self
+            deallocator.screenshot = screenshot
+            objc_setAssociatedObject(self, &LVCDDeallocator.key, deallocator, .OBJC_ASSOCIATION_RETAIN)
         }
     }
 
@@ -483,6 +539,7 @@ private extension UIViewController {
         method_exchangeImplementations(originalSvMethod!, swizzledSvMethod!)
 
         lvcdSwizzleViewDealloc()
+        lvcdSwizzleBecomeFirstResponder()
     }()
 
     /// Invalidates the layer observer before UIView releases its layer. The view reference stays inside `lvcdPrepareViewForDealloc` so ARC releases it before the original dealloc runs.
@@ -499,6 +556,34 @@ private extension UIViewController {
         let block: @convention(block) (UnsafeRawPointer) -> Void = { rawView in
             lvcdPrepareViewForDealloc(rawView)
             original(rawView, selector)
+        }
+        method_setImplementation(method, imp_implementationWithBlock(block as AnyObject))
+    }
+
+    private static func lvcdSwizzleBecomeFirstResponder() {
+        let selector = #selector(UIResponder.becomeFirstResponder)
+        var classes: [AnyClass] = [UIResponder.self, UIView.self, UITextField.self, UITextView.self]
+        #if os(iOS)
+        classes.append(UISearchTextField.self)
+        #endif
+        for cls in classes {
+            lvcdInstallBecomeFirstResponderHook(on: cls, selector: selector)
+        }
+    }
+
+    private static func lvcdInstallBecomeFirstResponderHook(on cls: AnyClass, selector: Selector) {
+        guard cls == UIResponder.self || lvcdImplements(cls, selector),
+              let method = class_getInstanceMethod(cls, selector) else { return }
+        typealias BecomeIMP = @convention(c) (UIResponder, Selector) -> Bool
+        let original = unsafeBitCast(method_getImplementation(method), to: BecomeIMP.self)
+        let block: @convention(block) (UIResponder) -> Bool = { responder in
+            let became = original(responder, selector)
+            if became {
+                MainActor.assumeIsolated {
+                    LeakedViewControllerDetector.noteFirstResponder(responder)
+                }
+            }
+            return became
         }
         method_setImplementation(method, imp_implementationWithBlock(block as AnyObject))
     }

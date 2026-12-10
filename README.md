@@ -466,7 +466,7 @@ LeakedViewControllerDetector.onDetect(detectionDelay: 0.5) { _, _, message in
 - **SwiftUI**: Not designed for SwiftUI (which has fewer memory leak issues due to its value-type nature)
 - **Detection Scope**: Only detects UIViewController and UIView leaks, not other object types
 - **False Positives**: May occasionally report false positives in complex scenarios
-- **Method Swizzling**: Swizzles `viewDidLoad`, `viewWillDisappear`, `viewDidDisappear`, `removeFromParent`, `showDetailViewController`, and the `view` setter on `UIViewController`. `UIView.dealloc` is swizzled only to remove an internal layer observer before a view is destroyed.
+- **Method Swizzling**: Swizzles `viewDidLoad`, `viewWillDisappear`, `viewDidDisappear`, `removeFromParent`, `showDetailViewController`, and the `view` setter on `UIViewController`. `UIView.dealloc` is swizzled only to remove an internal layer observer before a view is destroyed. `becomeFirstResponder` is swizzled on `UIResponder`, and on `UIView`, `UITextField`, `UITextView`, and `UISearchTextField` when those classes implement it, so a text input UIKit is still holding is not reported until another view becomes first responder.
 
 ## Contributing
 
