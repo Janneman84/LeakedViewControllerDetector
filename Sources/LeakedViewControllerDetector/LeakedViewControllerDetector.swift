@@ -891,6 +891,8 @@ private extension UIViewController {
                 warningWindow.makeKeyAndVisible()
                 #else
                 let otherWindows = warningWindow.windowScene?.windows.filter { $0 !== warningWindow } ?? []
+                // A visible keyboard shrinks the alert and shifts it up. Resign first responder instead of taking key.
+                otherWindows.forEach { $0.endEditing(true) }
                 let previousKeyWindow = otherWindows.first { $0.isKeyWindow }
                 let topLevel = otherWindows.map(\.windowLevel).max()?.rawValue ?? UIWindow.Level.alert.rawValue
                 warningWindow.windowLevel = UIWindow.Level(rawValue: max(topLevel, UIWindow.Level.alert.rawValue) + 1)
